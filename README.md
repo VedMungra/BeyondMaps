@@ -85,5 +85,6 @@ still needs your MongoDB address in `.env`.
 
 ## Known gaps
 
+- The hosted copy has no working database at the moment, so run it locally to try it.
 - There are no automated tests yet, only manual check scripts in `backend/scripts/`.
 - Admins cannot reset a forgotten password.

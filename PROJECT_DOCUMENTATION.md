@@ -9,16 +9,14 @@
 
 1. [Project Overview](#project-overview)
 2. [System Architecture](#system-architecture)
-3. [Technology Stack - Why Questions](#technology-stack---why-questions)
+3. [Technology Stack](#technology-stack)
 4. [Backend Structure](#backend-structure)
 5. [Frontend Structure](#frontend-structure)
 6. [Authentication - Complete Explanation](#authentication---complete-explanation)
 7. [Security Features](#security-features)
-8. [Database Design](#database-design)
-9. [Remaining Gaps](#remaining-gaps)
-10. [Bugs Found & Fixed During Live Verification](#bugs-found--fixed-during-live-verification)
-11. [Interview Questions & Answers](#interview-questions--answers)
-12. [Potential Improvements](#potential-improvements)
+8. [Remaining Gaps](#remaining-gaps)
+9. [Bugs Found & Fixed During Live Verification](#bugs-found--fixed-during-live-verification)
+10. [Potential Improvements](#potential-improvements)
 
 ---
 
@@ -100,7 +98,7 @@ It serves two user groups: **customers** (browsing, phone-auth login, inquiries,
 
 ---
 
-## 💻 Technology Stack - Why Questions
+## 💻 Technology Stack
 
 ### Backend
 
@@ -400,44 +398,6 @@ const fullMessage = (dateMsg || paxMsg) ? `${formData.message}\n${dateMsg}${paxM
 
 ---
 
-## 🎤 Interview Questions & Answers
-
-### General Questions
-
-#### Q: "Explain the project in 2 minutes"
-**A:** "I built a travel agency CMS and lead-generation platform using the MERN stack, decoupled into a separate Express API and a React/Vite SPA. It's deliberately not a booking engine — there's no payment flow — because trips like these are sold through a human follow-up, not self-serve checkout. Customers browse tour packages and group trips, view full itineraries and pricing options, log in with just a phone number via Firebase's OTP flow, and submit inquiries that land in an admin lead pipeline with Pending/Contacted/Closed status — and now get an automatic confirmation email and can review their own inquiry history on an account page. Admins have a separate, key-gated JWT login and manage the entire catalog — tours, locations, amenities — including nested pricing tiers and Cloudinary-backed photo uploads. The two auth systems are intentionally separate because admins and customers have very different trust levels and identity needs."
-
-### Architecture Questions
-
-#### Q: "Why two separate authentication systems instead of one?"
-**A:** "Admins are a small, trusted internal group, so email/password plus a standard JWT is simple and appropriate. Customers are the general public, and requiring them to create a password before they can submit a travel inquiry is unnecessary friction — a phone number is both their natural identity and something the sales team needs anyway to call them back. Firebase Phone Auth handles the OTP delivery and bot-protection, and my backend just verifies the resulting ID token server-side before creating a user record and issuing its own JWT."
-
-#### Q: "How did you connect the customer JWT to anything, once it was actually used?"
-**A:** "I added a `protectUser` middleware mirroring the existing admin `protect` middleware, but decoding into the `User` collection instead of `AdminUser`. Since inquiry submission needs to stay public for anonymous visitors, I also added a non-blocking `attachCustomerIfPresent` middleware that quietly attaches the customer if a valid token is sent, but never rejects the request if it's missing or invalid. Critically, the `user` field on the created Inquiry is only ever set from the verified token — never from the request body — so nobody can submit an inquiry that shows up in someone else's 'My Inquiries' list just by guessing a Mongo ID."
-
-### Security Questions
-
-#### Q: "What security work did you actually do, and how did you verify it?"
-**A:** "I mounted `hpp` and `xss-clean`, which were dependencies but never wired in. `xss-clean` needed a workaround, though — its middleware reassigns `req.query` directly, and Express 5 made `req.query` a getter with no setter, so using it as-is would throw on every request. I applied the same in-place-mutation trick the codebase already used for `express-mongo-sanitize`. I verified this wasn't just theoretical by booting the server and sending a request with NoSQL-operator-shaped query params — it came back 200 with correctly sanitized results instead of crashing. I also added rate limiting on login and inquiry endpoints, gated admin registration behind a server-side key (failing closed if the key isn't configured), and made sure `trust proxy` was set so the rate limiter keys by real client IP instead of the reverse proxy's IP."
-
-#### Q: "Why gate admin registration with a shared secret instead of requiring an existing admin token?"
-**A:** "Requiring an existing admin token to register a new admin creates a bootstrap problem — how does the very first admin get created? A shared `ADMIN_REGISTER_KEY`, generated once and kept out-of-band (in the server's env, not in the repo), lets whoever controls the deployment create admin accounts without needing a pre-existing one, while still closing off the previous fully-public endpoint to anyone who doesn't have that secret."
-
-### Debugging Questions
-
-#### Q: "Tell me about a bug you found and how you tracked it down."
-**A:** "While verifying the customer login flow end-to-end, I hit a generic '401 Invalid or expired Firebase token' error. Rather than assume it was a bad token, I checked the backend's server-side logs — which is where the real exception gets logged before the code converts it into that generic client-facing message — and found a `TypeError: Cannot read properties of null (reading 'verifyIdToken')`. That told me `admin.auth()` itself was returning `null`, not that the token was invalid. Looking at the config module, it always exports an object with an `auth()` function on it, so an existing `if (!admin)` guard could never actually catch the 'not configured' case — it was checking the wrong thing entirely, silently papering over a real misconfiguration as if it were a credentials problem. I fixed the check to `if (!admin.auth())`, and separately, the actual root cause turned out to be that the Firebase service account file just hadn't been added yet — two different problems that looked identical from the client's point of view until I read the real server logs."
-
-#### Q: "How did you find the inquiry-message duplication bug?"
-**A:** "It showed up as visibly duplicated text in a submitted inquiry — the travel date and traveller count appended twice. I traced it to the modal's submit handler, which built that extra text and appended it directly onto `formData.message` using `+=` instead of going through `setFormData`. Because that mutates the same object React is holding in state, rather than replacing it, any resubmission of the form kept appending onto whatever was already there instead of starting fresh. The fix was to compute the combined message from scratch on every submit and only use it for that request's payload, never mutating the underlying state at all."
-
-### Feature Questions
-
-#### Q: "Walk me through the Cloudinary migration and why it has a fallback."
-**A:** "I didn't want to make Cloudinary a hard requirement just to run the app locally, so I mirrored the pattern already used for Firebase Admin: check for the required env vars at startup, and if they're not there, fall back to the original behavior instead of crashing. `backend/middleware/upload.js` picks between `CloudinaryStorage` and Multer's local disk storage based on that check. The tricky part was that Cloudinary's storage engine and local disk storage populate different fields on `req.file` with different meanings — Cloudinary's `file.path` is the actual hosted URL, while local disk's `file.path` is a filesystem path you'd never want to store or serve. So I added a small `fileRef()` helper in the controller that reads the right field depending on which mode is active, and updated the frontend's image rendering to detect and handle both a bare filename and a full URL."
-
----
-
 ## 🚀 Potential Improvements
 
 Still open, roughly in priority order:
@@ -461,9 +421,6 @@ The repo's local `.env` (gitignored, never committed) contains a real MongoDB At
 
 ## 📝 Summary
 
-### Elevator Pitch (30 seconds)
-*"I built a travel agency CMS and lead-generation platform on the MERN stack — a decoupled Express API and React/Vite SPA. It's intentionally not a booking engine: customers browse tour packages and group trips, log in with just a phone number via Firebase OTP, and submit inquiries that land in an admin lead pipeline, now with automatic email confirmations and a personal inquiry history page. Admins get a separate, key-gated JWT login to manage the full catalog, including nested pricing tiers, departures, and Cloudinary-backed photo galleries — with rate limiting, XSS/NoSQL sanitization, and HTTP parameter pollution protection all verified working under Express 5."*
-
 ### Technical Highlights
 1. ✅ Decoupled React/Vite frontend + Express 5 backend
 2. ✅ Two independent auth schemes matched to two different trust levels (admin JWT, customer Firebase-OTP-to-JWT), both now actually enforced end-to-end (`protect` and `protectUser`)
@@ -472,7 +429,7 @@ The repo's local `.env` (gitignored, never committed) contains a real MongoDB At
 5. ✅ Cloudinary-backed photo/gallery uploads with a local-disk fallback, type/size restrictions
 6. ✅ Rate limiting, mounted XSS/NoSQL/HPP sanitization (with documented and tested Express-5 compatibility workarounds), and key-gated admin registration
 
-### Remaining Work (Show Growth Mindset)
+### Remaining Work
 - Move from Mailtrap Sandbox to a production-grade email setup
 - Add password-reset/account-recovery flows
 - Client-side protected route for the admin dashboard
